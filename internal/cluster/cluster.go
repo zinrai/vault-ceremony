@@ -73,6 +73,32 @@ func byAddr(nodes []Node, addr string) (Node, bool) {
 }
 
 // Not a retry for the user: only for a command whose next step cannot run
+// until n has joined a cluster that is already unsealed.
+func WaitJoined(n Node, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if s, err := n.SealStatus(); err == nil && s.Initialized {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s did not join the cluster within %s", n.Name, timeout)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// Unsealed reports whether any node is unsealed: a follower joins only a
+// cluster whose leader is.
+func Unsealed(nodes []Node) bool {
+	for _, n := range nodes {
+		if s, err := n.SealStatus(); err == nil && s.Initialized && !s.Sealed {
+			return true
+		}
+	}
+	return false
+}
+
+// Not a retry for the user: only for a command whose next step cannot run
 // until n is active.
 func WaitActive(n Node, timeout time.Duration) error {
 	deadline := time.Now().Add(timeout)

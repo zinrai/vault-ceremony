@@ -77,14 +77,14 @@ $ vault-ceremony init
 
 ### Unseal
 
-Each holder, the leader first, then the followers once they have joined:
+Each holder, the leader first, then the followers:
 
 ```bash
 $ vault-ceremony key --as alice | <decrypt> | vault-ceremony unseal --node vault-0 --as alice
 $ vault-ceremony key --as alice | <decrypt> | vault-ceremony unseal --as alice
 ```
 
-A node that is unreachable or has not joined yet is reported; run the command again. Under an auto-unseal seal there is nothing to unseal: the seal does it.
+A follower that has not joined yet is waited for, up to a minute, once the leader is unsealed; with no node unsealed it is reported, since nothing will join. A node that cannot be reached is reported. Under an auto-unseal seal there is nothing to unseal: the seal does it.
 
 ### Bootstrap
 

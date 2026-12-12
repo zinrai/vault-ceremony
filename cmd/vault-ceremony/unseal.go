@@ -3,14 +3,16 @@ package main
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/zinrai/vault-ceremony/internal/cluster"
 	"github.com/zinrai/vault-ceremony/internal/shares"
+	"github.com/zinrai/vault-ceremony/internal/vault"
 	"github.com/zinrai/vault-ceremony/internal/workspace"
 )
 
 func runUnseal(args []string) error {
-	fs := newFlags("unseal --as <name> [--node <node>]", "Submit your key, read from stdin, to one node or all nodes. Unseal the leader\nfirst: followers join it, then take the same keys. A node that cannot be\nreached, or has not joined yet, is reported; run the command again later.\n\n  vault-ceremony key --as <name> | <decrypt> | vault-ceremony unseal --as <name>")
+	fs := newFlags("unseal --as <name> [--node <node>]", "Submit your key, read from stdin, to one node or all nodes. Unseal the leader\nfirst: followers join it, then take the same keys. A follower that has not\njoined yet is waited for once the leader is unsealed; a node that cannot be\nreached is reported.\n\n  vault-ceremony key --as <name> | <decrypt> | vault-ceremony unseal --as <name>")
 	as := asFlag(fs)
 	target := fs.String("node", "all", "node name, or all")
 	if err := parse(fs, args); err != nil {
@@ -44,7 +46,7 @@ func runUnseal(args []string) error {
 
 	failed := false
 	for _, n := range targets {
-		if err := unseal(n, set, key); err != nil {
+		if err := unseal(n, nodes, set, key); err != nil {
 			fmt.Printf("%s: %v\n", n.Name, err)
 			failed = true
 		}
@@ -55,19 +57,14 @@ func runUnseal(args []string) error {
 	return nil
 }
 
-func unseal(n cluster.Node, set *shares.Set, key string) error {
-	s, err := n.SealStatus()
+func unseal(n cluster.Node, nodes []cluster.Node, set *shares.Set, key string) error {
+	s, err := joined(n, nodes)
 	if err != nil {
-		return fmt.Errorf("unreachable: %w", err)
+		return err
 	}
 	if !s.Sealed {
 		fmt.Printf("%s: already unsealed\n", n.Name)
 		return nil
-	}
-	// Uninitialized here is a follower that has not joined yet, not a fresh
-	// cluster: retry_join completes once the leader is active.
-	if !s.Initialized {
-		return errors.New("has not joined the cluster yet; unseal the leader, then run this again")
 	}
 	if s.T != set.Threshold || s.N != len(set.Shares) {
 		return fmt.Errorf("expects %d of %d shares, but %s holds %d of %d. Wrong share set, or the node still has the\nseal configuration from before a restore: restart it, then run this again",
@@ -87,4 +84,26 @@ func unseal(n cluster.Node, set *shares.Set, key string) error {
 		fmt.Printf("%s: share accepted, %d/%d\n", n.Name, s.Progress, s.T)
 	}
 	return nil
+}
+
+// Uninitialized here is a follower that has not joined yet, not a fresh
+// cluster. Waited for, not handed back to the holder to run again: once the
+// leader is unsealed, retry_join adds the follower within seconds, and only
+// then can it take a share. With no node unsealed, nothing will join.
+func joined(n cluster.Node, nodes []cluster.Node) (*vault.SealStatus, error) {
+	s, err := n.SealStatus()
+	if err != nil {
+		return nil, fmt.Errorf("unreachable: %w", err)
+	}
+	if s.Initialized {
+		return s, nil
+	}
+	if !cluster.Unsealed(nodes) {
+		return nil, errors.New("has not joined the cluster yet: unseal the leader first")
+	}
+	fmt.Printf("%s: waiting for it to join the cluster\n", n.Name)
+	if err := cluster.WaitJoined(n, 60*time.Second); err != nil {
+		return nil, err
+	}
+	return n.SealStatus()
 }
