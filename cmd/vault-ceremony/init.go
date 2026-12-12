@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"time"
 
 	"github.com/zinrai/vault-ceremony/internal/cluster"
 	"github.com/zinrai/vault-ceremony/internal/config"
@@ -41,6 +42,16 @@ func runInit(args []string) error {
 		return err
 	}
 	printInitialized(cfg, first.Name, seal.Type, set.Kind)
+	// Waiting here, not leaving it to the next command: a seal that unseals
+	// the node makes it active only seconds after init, and the next step
+	// needs it active. Under Shamir the node stays sealed until the holders
+	// unseal it, so there is nothing to wait for.
+	if set.Kind == shares.Recovery {
+		if err := cluster.WaitActive(first, 60*time.Second); err != nil {
+			return err
+		}
+	}
+	printNext(cfg, set.Kind)
 	return nil
 }
 
@@ -87,6 +98,9 @@ func printInitialized(cfg *config.Config, node, sealType string, kind shares.Kin
 	}
 	fmt.Printf("  initial root token -> %s\n", cfg.RootToken)
 	shareState()
+}
+
+func printNext(cfg *config.Config, kind shares.Kind) {
 	fmt.Println()
 	if kind == shares.Recovery {
 		fmt.Printf("The seal unseals every node. Next, %s runs\n  vault-ceremony initial-root-token --as %s | <decrypt> | vault-ceremony bootstrap --as %s\n", cfg.RootToken, cfg.RootToken, cfg.RootToken)
