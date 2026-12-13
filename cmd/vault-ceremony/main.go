@@ -170,6 +170,18 @@ func vaultToken() string {
 	return strings.TrimSpace(string(b))
 }
 
+// The vault CLI's address, not a flag of our own: it is where operators
+// reach the cluster, and they have set it to log in. None is an error, not
+// the vault CLI's default of 127.0.0.1: a cluster is not on the machine a
+// ceremony runs on.
+func clusterAddr() (string, error) {
+	a := os.Getenv("VAULT_ADDR")
+	if a == "" {
+		return "", errors.New("VAULT_ADDR is not set: set it to the address operators reach the cluster at, as for vault login")
+	}
+	return a, nil
+}
+
 func openActive() (*config.Config, cluster.Node, error) {
 	cfg, nodes, err := open()
 	if err != nil {

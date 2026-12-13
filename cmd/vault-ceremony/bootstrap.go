@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
+	"github.com/zinrai/vault-ceremony/internal/cluster"
 	"github.com/zinrai/vault-ceremony/internal/config"
 	"github.com/zinrai/vault-ceremony/internal/pgp"
 	"github.com/zinrai/vault-ceremony/internal/shares"
@@ -20,7 +22,7 @@ import (
 // operators to log in as themselves. The rest they do with the vault CLI,
 // under audit and under their own names.
 func runBootstrap(args []string) error {
-	fs := newFlags("bootstrap --as <name>", "As the root-token holder, with the initial root token on stdin: enable audit,\nwrite policies/, create the operators of ceremony.yaml, then revoke the token.\nSafe to run again if it fails part way: the token stays valid until the end.\n\n  vault-ceremony initial-root-token --as <name> | <decrypt> | vault-ceremony bootstrap --as <name>")
+	fs := newFlags("bootstrap --as <name>", "As the root-token holder, with the initial root token on stdin: enable audit,\nwrite policies/, create the operators of ceremony.yaml, then revoke the token.\nReturns once VAULT_ADDR, where the operators log in, reaches the active node.\nSafe to run again if it fails part way: the token stays valid until the end.\n\n  vault-ceremony initial-root-token --as <name> | <decrypt> | vault-ceremony bootstrap --as <name>")
 	as := asFlag(fs)
 	if err := parse(fs, args); err != nil {
 		return err
@@ -28,7 +30,15 @@ func runBootstrap(args []string) error {
 	if err := required("as", *as); err != nil {
 		return err
 	}
+	addr, err := clusterAddr()
+	if err != nil {
+		return err
+	}
 	cfg, a, err := openActive()
+	if err != nil {
+		return err
+	}
+	served, err := cluster.Address(workspace.CACertFile, addr)
 	if err != nil {
 		return err
 	}
@@ -62,6 +72,13 @@ func runBootstrap(args []string) error {
 	}
 	fmt.Printf("\nInitial root token revoked. There is no root token.\n")
 	shareState()
+	// Waiting here, not leaving it to the operators: they log in next, at
+	// VAULT_ADDR, and a load balancer there sends to the active node only
+	// once its health check has passed, seconds after the node became
+	// active.
+	if err := cluster.WaitServed(served, 60*time.Second); err != nil {
+		return err
+	}
 	fmt.Printf("Operators: decrypt %s/<name>.asc, log in with userpass, change the password.\n", workspace.PasswordDir)
 	return nil
 }

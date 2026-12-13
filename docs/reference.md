@@ -4,6 +4,7 @@
 
 - Vault 2.x with integrated storage (Raft)
 - A Vault token for `generate-root`, `rekey`, `approve`, `cancel`, and for `status` to show ceremonies in progress: `VAULT_TOKEN`, or the one `vault login` saved in `~/.vault-token`. It needs `read` and `update` on `sys/generate-root/*` and on `sys/rekey/*` or `sys/rekey-recovery-key/*`. `init`, `unseal`, `key`, `bootstrap` and `restore` need none
+- For `bootstrap`, `VAULT_ADDR`: the address operators reach the cluster at, as for `vault login`, such as a load balancer's
 - For each holder, an OpenPGP tool that decrypts with their key (`gpg`, `sq`, or a hardware token through either). vault-ceremony itself never decrypts
 
 ## Files
@@ -93,6 +94,8 @@ $ vault-ceremony initial-root-token --as alice | <decrypt> | vault-ceremony boot
 ```
 
 Run by `root_token_holder`. Enables the audit devices, writes `policies/`, creates a userpass login and identity entity for each operator with an initial password encrypted to `pubkeys/<name>.gpg`, and revokes the root token. If it fails, run it again.
+
+It returns once `VAULT_ADDR` reaches the active node, up to a minute, so that operators can log in there right away: a load balancer sends to a node only once its health check has passed, seconds after the node became active.
 
 ### Status
 

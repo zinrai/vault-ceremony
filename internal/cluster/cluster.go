@@ -20,6 +20,29 @@ type Node struct {
 // for a node. The token goes to every request, not only to ceremonies:
 // Vault ignores it where none is needed, even when it has expired.
 func Connect(cfg *config.Config, caFile, token string) ([]Node, error) {
+	pool, err := roots(caFile)
+	if err != nil {
+		return nil, err
+	}
+	var nodes []Node
+	for _, n := range cfg.Nodes {
+		nodes = append(nodes, Node{n, vault.New(n.APIAddr(), pool).WithToken(token)})
+	}
+	return nodes, nil
+}
+
+// Address is the cluster's own address, where operators reach it, such as
+// a load balancer's: with the same root CA, since a load balancer that
+// passes TLS through presents a node's certificate.
+func Address(caFile, addr string) (*vault.Client, error) {
+	pool, err := roots(caFile)
+	if err != nil {
+		return nil, err
+	}
+	return vault.New(addr, pool), nil
+}
+
+func roots(caFile string) (*x509.CertPool, error) {
 	pem, err := os.ReadFile(caFile)
 	if err != nil {
 		return nil, fmt.Errorf("root CA certificate: %w", err)
@@ -28,11 +51,7 @@ func Connect(cfg *config.Config, caFile, token string) ([]Node, error) {
 	if !pool.AppendCertsFromPEM(pem) {
 		return nil, fmt.Errorf("%s: no certificate", caFile)
 	}
-	var nodes []Node
-	for _, n := range cfg.Nodes {
-		nodes = append(nodes, Node{n, vault.New(n.APIAddr(), pool).WithToken(token)})
-	}
-	return nodes, nil
+	return pool, nil
 }
 
 func Pick(nodes []Node, name string) ([]Node, error) {
@@ -108,6 +127,22 @@ func WaitActive(n Node, timeout time.Duration) error {
 		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("%s did not become active within %s", n.Name, timeout)
+		}
+		time.Sleep(time.Second)
+	}
+}
+
+// Not a retry for the user: only for a command whose next step goes through
+// the cluster's address, which reaches the active node only once a load
+// balancer in front has seen it active.
+func WaitServed(c *vault.Client, timeout time.Duration) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		if l, err := c.Leader(); err == nil && l.IsSelf {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("%s did not reach the active node within %s", c.Addr, timeout)
 		}
 		time.Sleep(time.Second)
 	}
